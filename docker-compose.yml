@@ -1,0 +1,160 @@
+version: "3.8"
+services: 
+ zookeeper:
+   image: confluentinc/cp-zookeeper:7.6.1
+   container_name: zookeeper 
+   environment:
+    ZOOKEEPER_CLIENT_PORT: 2181
+    ZOOKEEPER_TICK_TIME: 2000
+   ports:
+    - "2181:2181"
+ 
+ kafka:
+   image: confluentinc/cp-kafka:7.6.1
+   container_name: kafka
+   ports:
+    - "9092:9092"
+    - "29092:29092"
+   environment: 
+    KAFKA_BROKER_ID: 1
+    KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+    KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,PLAINTEXT_HOST://0.0.0.0:29092
+    KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092
+    KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+    KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+  
+   depends_on:
+    - zookeeper
+ 
+
+ postgres:
+   image: postgres:14
+   container_name: postgres
+   environment:
+     POSTGRES_USER: admin
+     POSTGRES_PASSWORD: admin 
+     POSTGRES_DB: bank_dw
+   ports:
+    - "5432:5432"
+   volumes:
+    - postgres_data:/var/lib/postgresql/data
+
+ pgadmin:
+   image: dpage/pgadmin4:8.11
+   container_name: pgadmin
+   environment:
+     PGADMIN_DEFAULT_EMAIL: admin@admin.com
+     PGADMIN_DEFAULT_PASSWORD: admin
+   ports: 
+    - "5050:80"
+   depends_on: 
+    - postgres
+   volumes:
+    - pgadmin_data:/var/lib/pgadmin
+
+ consumer:
+    build: ./consumer
+    container_name: kafka_consumer
+    command: ["python","kafka_consumer.py"]
+    depends_on:
+      - kafka
+      - postgres
+    volumes:
+      - ./consumer:/app
+    environment:
+      - KAFKA_BROKER=kafka:9092
+      - POSTGRES_HOST=postgres
+      - POSTGRES_DB=bank_dw
+      - POSTGRES_USER=admin
+      - POSTGRES_PASSWORD=admin
+    working_dir: /app
+ producer:
+    build: ./producer
+    container_name: kafka_producer
+    command: ["sh", "-c", "./wait-for-it.sh kafka:9092 -- python kafka_producer.py"]
+    depends_on:
+      - kafka
+      - postgres
+    volumes:
+      - ./producer:/app
+      - ./producer/data:/data
+      - ./data:/app/data 
+    environment:
+      - KAFKA_BROKER=kafka:9092
+    working_dir: /app
+
+ trainer:
+    build: ./ML
+    container_name: model_trainer
+    command: ["python","/app/ML/train_model.py"]
+    depends_on: 
+      - postgres
+      - consumer
+    volumes:
+      - ./ML:/app/ML
+      - ./consumer:/app/consumer  # si besoin d'accéder aux scripts
+      - ./data:/app/data  
+    working_dir: /app
+
+    
+ consumer_nv : 
+    build: ./consumer_nv
+    container_name: kafka_consumer_nv
+    command: ["python","kafka_consumer_nv.py"]
+    depends_on:
+      - kafka
+      - postgres
+      - trainer
+    volumes:
+      - ./consumer_nv:/app
+      - ./ML:/app/ML 
+      - ./data:/app/data
+    environment:
+      - KAFKA_BROKER=kafka:9092
+      - POSTGRES_HOST=postgres
+      - POSTGRES_DB=bank_dw
+      - POSTGRES_USER=admin
+      - POSTGRES_PASSWORD=admin
+    
+    working_dir: /app
+ 
+ producer_nv:
+    build: ./producer
+    container_name: kafka_producer_nv
+    command: ["python","kafka_producer_nv.py"]
+    depends_on:
+      - kafka
+      - consumer_nv
+    volumes:
+      - ./producer:/app
+      - ./producer/data:/data
+      - ./data:/app/data
+    environment:
+      - KAFKA_BROKER=kafka:9092
+    working_dir: /app
+
+ notebooks:
+    build: ./notebooks
+    container_name: jupyter_labs
+    ports:
+      - "8888:8888"
+    volumes:
+      - ./notebooks:/app
+      - ./consumer/data:/data
+      - ./consumer/ML:/ML
+    depends_on:
+      - postgres
+      - kafka
+    environment:
+      JUPYTER_TOKEN: "bankchurn"
+    working_dir: /app    
+
+ 
+  
+    
+    
+volumes: 
+  postgres_data:
+  pgadmin_data:
+
+   
